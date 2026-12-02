@@ -97,14 +97,11 @@ FFMPEG_CONFIGURE=(
 )
 export PKG_CONFIG_PATH="$PREFIX/lib/pkgconfig"
 export PKG_CONFIG_LIBDIR="$PREFIX/lib/pkgconfig"
-# Media Foundation gives the h264_mf encoder. It is an operating-system API,
-# not a bundled library. Build without it if the toolchain's headers lack it.
-MEDIA_FOUNDATION=--enable-mediafoundation
-if ! ./configure "${FFMPEG_CONFIGURE[@]}" "$MEDIA_FOUNDATION"; then
-    echo "configure with Media Foundation failed; configuring without it" >&2
-    MEDIA_FOUNDATION=
-    ./configure "${FFMPEG_CONFIGURE[@]}"
-fi
+# Media Foundation (h264_mf) is disabled: in FFmpeg 8 its encoder also needs
+# Direct3D 11 support, and the launch needs only decoding plus libvpx. FFmpeg
+# would otherwise auto-detect it from the MinGW headers.
+MEDIA_FOUNDATION=--disable-mediafoundation
+./configure "${FFMPEG_CONFIGURE[@]}" "$MEDIA_FOUNDATION"
 grep -E '^#define (FFMPEG_CONFIGURATION|FFMPEG_LICENSE)' config.h
 if ! grep -q '^#define FFMPEG_LICENSE "LGPL version 2.1 or later"' config.h; then
     echo "the configured license is not LGPL version 2.1 or later" >&2
