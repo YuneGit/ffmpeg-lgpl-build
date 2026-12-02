@@ -1,0 +1,88 @@
+# Build a minimal LGPL 2.1 shared FFmpeg for 64-bit Windows.
+#
+# In the public recipe repository this file lives at
+# .github/workflows/build-ffmpeg-lgpl.yml, beside build_ffmpeg.sh,
+# check_build.py and pyav_imports.json at the repository root. It is kept
+# outside .github/ in the Yuneify repository so that it never runs there.
+#
+# Two builds of the same source and configuration, differing only in the
+# version string: "main" is the one that ships, "replacement" is the second
+# build the LGPL replacement test swaps in.
+name: Build LGPL FFmpeg
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - label: main
+            extra_version: yuneify-lgpl
+          - label: replacement
+            extra_version: yuneify-replacement-test
+    env:
+      FFMPEG_VERSION: 8.0.4
+      LIBVPX_VERSION: 1.17.0
+      ZLIB_VERSION: 1.3.1
+      FFMPEG_RELEASE_KEY: FCF986EA15E6E293A5644F10B4322F04D67658D8
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Install the toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            mingw-w64 nasm make pkg-config gnupg curl xz-utils zip
+
+      - name: Download the source archives
+        run: |
+          mkdir archives
+          cd archives
+          curl -fsSLO "https://ffmpeg.org/releases/ffmpeg-${FFMPEG_VERSION}.tar.xz"
+          curl -fsSLO "https://ffmpeg.org/releases/ffmpeg-${FFMPEG_VERSION}.tar.xz.asc"
+          curl -fsSL -o ffmpeg-devel.asc "https://ffmpeg.org/ffmpeg-devel.asc"
+          curl -fsSL -o "libvpx-${LIBVPX_VERSION}.tar.gz" \
+            "https://github.com/webmproject/libvpx/archive/refs/tags/v${LIBVPX_VERSION}.tar.gz"
+          curl -fsSLO "https://github.com/madler/zlib/releases/download/v${ZLIB_VERSION}/zlib-${ZLIB_VERSION}.tar.xz"
+
+      - name: Verify the FFmpeg signature
+        run: |
+          export GNUPGHOME="$(mktemp -d)"
+          gpg --batch --import archives/ffmpeg-devel.asc
+          gpg --batch --with-colons --fingerprint | grep -q "^fpr:::::::::${FFMPEG_RELEASE_KEY}:"
+          gpg --batch --status-fd 1 --verify \
+            "archives/ffmpeg-${FFMPEG_VERSION}.tar.xz.asc" "archives/ffmpeg-${FFMPEG_VERSION}.tar.xz" \
+            | grep -q "^\[GNUPG:\] VALIDSIG ${FFMPEG_RELEASE_KEY} "
+
+      - name: Build
+        run: bash build_ffmpeg.sh archives out "${{ matrix.extra_version }}"
+
+      - name: Check the DLLs
+        run: python3 check_build.py out/bin pyav_imports.json
+
+      - name: Package
+        id: package
+        run: |
+          name="ffmpeg-${FFMPEG_VERSION}-lgpl21-win64-shared-${{ matrix.label }}"
+          cp build_ffmpeg.sh check_build.py pyav_imports.json out/
+          mv out "$name"
+          zip -r -X "$name.zip" "$name"
+          echo "name=$name" >> "$GITHUB_OUTPUT"
+          echo "SHA-256 of the archive to pin:"
+          sha256sum "$name.zip"
+          sha256sum "$name.zip" >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: ${{ steps.package.outputs.name }}
+          path: ${{ steps.package.outputs.name }}.zip
+          if-no-files-found: error
+          retention-days: 90
